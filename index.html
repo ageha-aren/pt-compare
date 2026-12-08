@@ -61,9 +61,12 @@ input:focus, select:focus { outline: 2px solid #00a8fc; outline-offset: -1px; bo
 .ranklist li.top .df { color: var(--text); }
 .wide-only { display: none; }
 @media (min-width: 601px) { .ranklist { display: none; } .wide-only { display: table; } }
-.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; flex-wrap: wrap; }
-.seg button { border: 0; background: transparent; color: var(--text); min-height: 44px; padding: 6px 14px; font: inherit; font-size: 14px; cursor: pointer; }
+/* 選ぶボタン：入らないときはボタンごと次の行へ（文字の途中で折れない。2026-12-08 ageha） */
+.seg { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 4px; background: var(--input); border-radius: 8px; max-width: 100%; }
+.seg button { border: 0; border-radius: 6px; background: transparent; color: var(--text); min-height: 40px; padding: 4px 12px; font: inherit; font-size: 14px; white-space: nowrap; cursor: pointer; transition: background-color .12s ease; }
+.seg button:hover { background: var(--accent-soft); }
 .seg button.on { background: #f2f3f5; color: #313338; }
+.span-all { grid-column: 1 / -1; }
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .btn { border: 0; background: #4e5058; color: #fff; border-radius: 4px; transition: background-color .1s ease; min-height: 44px; padding: 7px 14px; font: inherit; font-size: 14px; cursor: pointer; }
 .btn.primary { background: #f2f3f5; color: #313338; }
@@ -75,6 +78,7 @@ input:focus, select:focus { outline: 2px solid #00a8fc; outline-offset: -1px; bo
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 .deck-head { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
 .deck-head input { font-weight: 600; }
+.deck-head .btn { flex: none; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; padding: 0 12px; }
 .deck.best { box-shadow: inset 4px 0 0 #f2f3f5; }
 .out { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line); font-size: 14px; color: var(--muted); }
 .out b { color: var(--text); font-size: 15px; font-variant-numeric: tabular-nums; }
@@ -84,12 +88,18 @@ table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nu
 th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); font-size: 14px; }
 th { font-size: 14px; color: var(--muted); font-weight: 500; }
 td.num, th.num { text-align: right; }
-tr.top td { background: var(--gold-soft); }
-tr.top td:first-child { color: var(--gold); font-weight: 700; }
+/* 1位の行は太字にせず、一段明るい面と明るい文字で（強弱は色の濃淡で。docs/PAGE_DESIGN.md） */
+tr.top td { background: var(--gold-soft); color: var(--gold); }
+tr.top td:first-child { border-radius: 6px 0 0 6px; }
+tr.top td:last-child { border-radius: 0 6px 6px 0; }
 .note { font-size: 14px; color: var(--muted); margin: 8px 0 0; }
 .banner { background: var(--card); color: var(--danger); border: 1px solid var(--line); border-left: 3px solid var(--danger); border-radius: 8px; padding: 10px 16px; margin-bottom: 12px; font-size: 14px; display: none; }
 .hidden { display: none; }
 .empty { color: var(--muted); font-size: 14px; }
+.notes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; font-size: 14px; color: var(--muted); margin-top: 8px; }
+.notes h3 { font-size: 14px; color: var(--text); margin: 0 0 4px; }
+.notes p { margin: 0 0 6px; }
+@media (max-width: 600px) { .notes { grid-template-columns: minmax(0, 1fr); gap: 16px; } }
 .foot { margin-top: 16px; padding-top: 10px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .foot a { color: #00a8fc; }
 </style>
@@ -108,7 +118,7 @@ tr.top td:first-child { color: var(--gold); font-weight: 700; }
 
   <section class="card">
     <h2>共通の設定</h2>
-    <div class="grid g4">
+    <div class="grid g3">
       <div>
         <label>ライブ</label>
         <div class="seg" id="liveMode">
@@ -119,16 +129,16 @@ tr.top td:first-child { color: var(--gold); font-weight: 700; }
         <label for="lb">ライボ（消費数）</label>
         <select id="lb"></select>
       </div>
-      <div>
-        <label>スキルの入れ方</label>
-        <div class="seg" id="skillMode">
-          <button data-v="cards" class="on">5枚ぶん</button><button data-v="leadInt">先頭＋内部値</button><button data-v="leadEff">先頭＋実効値</button><button data-v="eff">実効値だけ</button>
-        </div>
-      </div>
       <div id="roomSeg">
         <label>部屋の他の4人</label>
         <div class="seg" id="roomMode">
           <button data-v="same" class="on">自分と同じ</button><button data-v="set">入れる</button>
+        </div>
+      </div>
+      <div class="span-all">
+        <label>スキルの入れ方</label>
+        <div class="seg" id="skillMode">
+          <button data-v="cards" class="on">5枚ぶん</button><button data-v="leadInt">先頭＋内部値</button><button data-v="leadEff">先頭＋実効値</button><button data-v="eff">実効値だけ</button>
         </div>
       </div>
     </div>
@@ -150,14 +160,20 @@ tr.top td:first-child { color: var(--gold); font-weight: 700; }
     <button class="btn primary" id="add">＋ 編成を足す</button>
   </div>
 
-  <p class="note">
-    総合力は「上3桁」（36.0 ＝ 36.0万）でも、360000 のように全部入れても大丈夫です。<br>
-    実効値 ＝ 先頭のスキル ＋ 残り4枚の合計 × 0.2（内部値の最高は 800、実効値の最高は 288）。<br>
-    「先頭＋内部値」は実効値を、「先頭＋実効値」は内部値を出します（残り4枚は同じ値とみなして計算します）。<br>
-    マルチの Pt は目安です（全員 PERFECT から、巻き込み率を見込んで少し下げた値。AN の /計算 と同じ）。<br>
-    ひとりでライブは全部 PERFECT のときの値（出せる最高）です。スキルは5枚それぞれ1回ずつ発動し、最後にもう一度先頭が発動します。<br>
-    入れた内容はこのブラウザにだけ残ります。
-  </p>
+  <div class="notes">
+    <div>
+      <h3>入れ方</h3>
+      <p>総合力は「上3桁」（36.0 ＝ 36.0万）でも、360000 のように全部入れても大丈夫です。</p>
+      <p>「先頭＋内部値」は実効値を、「先頭＋実効値」は内部値を出します（残り4枚は同じ値とみなして計算します）。</p>
+      <p>入れた内容はこのブラウザにだけ残ります。</p>
+    </div>
+    <div>
+      <h3>計算の中身</h3>
+      <p>実効値 ＝ 先頭のスキル ＋ 残り4枚の合計 × 0.2（内部値の最高は 800、実効値の最高は 288）。</p>
+      <p>マルチの Pt は目安です（全員 PERFECT から、巻き込み率を見込んで少し下げた値。AN の /計算 と同じ）。</p>
+      <p>ひとりでライブは全部 PERFECT のときの値（出せる最高）です。スキルは5枚それぞれ1回ずつ発動し、最後にもう一度先頭が発動します。</p>
+    </div>
+  </div>
   <p class="note foot">このページの中身（GitHub）：<a href="https://github.com/ageha-aren/pt-compare" target="_blank" rel="noopener">github.com/ageha-aren/pt-compare</a></p>
 </main>
 
@@ -377,8 +393,8 @@ function renderDecks() {
     <section class="card deck" data-i="${i}">
       <div class="deck-head">
         <input data-f="name" value="${esc(d.name)}" aria-label="編成の名前">
-        <button class="btn ghost" data-act="copy" title="この編成を写して足す">写す</button>
-        <button class="btn ghost" data-act="del" title="この編成を消す">消す</button>
+        <button class="btn ghost" data-act="copy" title="この編成を写して足す"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>写す</button>
+        <button class="btn ghost" data-act="del" title="この編成を消す"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>消す</button>
       </div>
       <div class="grid ${state.skillMode === "leadInt" || state.skillMode === "leadEff" ? "g4" : "g3"}">
         <div><label>総合力</label><input data-f="power" inputmode="decimal" placeholder="例 36.0" value="${esc(d.power)}"></div>
@@ -420,7 +436,7 @@ function update() {
     + `<span class="pt">${fmt(x.r.point)} Pt</span>`
     + `<span class="df">${x.r.point === best ? "いちばん高い" : "1位との差 −" + fmt(best - x.r.point) + " Pt"}</span></li>`).join("") + `</ol>`;
   rank.innerHTML = list + `<table class="wide-only"><thead><tr><th>順位</th><th>編成</th><th class="num">実効値</th><th class="num">スコア</th><th class="num">1回のPt</th><th class="num">1位との差</th></tr></thead><tbody>` +
-    ok.map((x, n) => `<tr class="${x.r.point === best ? "top" : ""}"><td>${n + 1}</td><td>${esc(state.decks[x.i].name)}</td><td class="num">${fmt1(x.r.eff)}%</td><td class="num">${fmt(x.r.score)}</td><td class="num"><b>${fmt(x.r.point)}</b></td><td class="num">${x.r.point === best ? "—" : "−" + fmt(best - x.r.point)}</td></tr>`).join("") +
+    ok.map((x, n) => `<tr class="${x.r.point === best ? "top" : ""}"><td>${n + 1}</td><td>${esc(state.decks[x.i].name)}</td><td class="num">${fmt1(x.r.eff)}%</td><td class="num">${fmt(x.r.score)}</td><td class="num">${fmt(x.r.point)}</td><td class="num">${x.r.point === best ? "—" : "−" + fmt(best - x.r.point)}</td></tr>`).join("") +
     `</tbody></table><p class="note">ライボ ${state.lb} 個（×${LIVE_BONUS_RATES[state.lb]}）・${state.live === "solo" ? "ひとりでライブ（全部 PERFECT）" : "マルチ"}・独りんぼエンヴィー EXPERT</p>`;
   save();
 }
