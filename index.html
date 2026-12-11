@@ -83,6 +83,8 @@ input:focus, select:focus { outline: 2px solid #00a8fc; outline-offset: -1px; bo
 .out { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line); font-size: 14px; color: var(--muted); }
 .out b { color: var(--text); font-size: 15px; font-variant-numeric: tabular-nums; }
 .out .pt b { color: #f2f3f5; font-size: 22px; }
+.slot select { margin-bottom: 6px; }
+.slotval { font-size: 14px; color: var(--muted); min-height: 20px; font-variant-numeric: tabular-nums; }
 .kind-note { align-self: end; font-size: 14px; color: var(--muted); padding-bottom: 12px; }
 .err { color: var(--danger); font-size: 14px; margin-top: 8px; }
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
@@ -166,6 +168,7 @@ tr.top td:last-child { border-radius: 0 6px 6px 0; }
       <h3>入れ方</h3>
       <p>総合力は「上3桁」（36.0 ＝ 36.0万）でも、360000 のように全部入れても大丈夫です。</p>
       <p>「先頭＋内部値」は実効値を、「先頭＋実効値」は内部値を出します（残り4枚は同じ値とみなして計算します）。</p>
+      <p>「5枚ぶん」は1枚ずつカードの種類とスキルレベルを選べます。ユニット特訓前ブルフェスは、ほかの4枚のだれを引くかで変わるので、いちばん低い〜高いで出します（順位は平均で比べます）。カラフェス・130%・誕生日は、条件を満たしたときの最大の値です。</p>
       <p>入れた内容はこのブラウザにだけ残ります。</p>
     </div>
     <div>
@@ -270,29 +273,86 @@ function effectiveOf(skills) {
   return leader + rest.reduce((a, b) => a + b, 0) * 0.2;
 }
 
-// ---- 先頭のカードの種類（ブルフェス）----------------------------------------------------------
-// ゲームのデータ（skills.json の skill 22・23・24）から。スキルレベル1〜4で変わるのは基本の％だけで、
-// 上乗せ（キャラランク・ほかのユニット・ほかの1人の半分）はどのレベルでも同じ（2026-12-11 ageha）
-//   特訓後：基本 ＋ キャラランク2ごとに +1%（+50 まで）
-//   ユニット特訓前：基本 ＋ 編成からランダムに選んだほかの1人のスキル × 0.5
-//   バチャシン特訓前：基本 ＋ 自分と違うユニット1種類につき 30%（2種類まで）
-const BLOOM_BASE = { trained: [90, 95, 100, 110], unit: [60, 65, 70, 80], vs: [70, 75, 80, 90] };
-const KINDS = [["normal", "ふつうのカード"], ["trained", "ブルフェス特訓後"], ["unit", "ユニット特訓前ブルフェス"], ["vs", "バチャシン特訓前ブルフェス"]];
-const kindOf = (d) => (state.skillMode === "eff" || !BLOOM_BASE[d.kind] ? "normal" : d.kind);
-const bloomBase = (d) => BLOOM_BASE[d.kind][(Number(d.slv) || 4) - 1];
+// ---- カードの種類とスキルレベル ------------------------------------------------------------------
+// ゲームのデータ（skills.json）の4★のスキル。値はスコアアップのぶん（SLv1〜4）。2026-12-11 ageha
+//   PERFECTでスコアアップ・誕生日は PERFECT のときだけ、カラフェスはライフ1000以上か GOOD を出すまでの最大
+//   ブルフェス特訓後：基本 ＋ キャラランク2ごとに +1%（+50 まで）
+//   ユニット特訓前ブルフェス：基本 ＋ 編成からランダムに選んだほかの1人のスキルの最大値 × 0.5
+//   バチャシン特訓前ブルフェス：基本 ＋ 自分と違うユニット1種類につき 30%（2種類まで）
+// スキルレベルで変わるのは基本だけで、上乗せはどのレベルでも同じ
+const CARD_KINDS = [
+  ["normal", "％を入れる", null],
+  ["s120", "スコアアップ（120%）", [100, 105, 110, 120]],
+  ["s130", "PERFECTでスコアアップ（130%）", [110, 115, 120, 130]],
+  ["judge", "判定強化", [80, 85, 90, 100]],
+  ["heal", "回復", [80, 85, 90, 100]],
+  ["birthday", "誕生日", [60, 65, 70, 80]],
+  ["cfes", "カラフェス", [120, 125, 130, 140]],
+  ["trained", "ブルフェス特訓後", [90, 95, 100, 110]],
+  ["unit", "ユニット特訓前ブルフェス", [60, 65, 70, 80]],
+  ["vs", "バチャシン特訓前ブルフェス", [70, 75, 80, 90]],
+];
+const BASES = Object.fromEntries(CARD_KINDS.filter((k) => k[2]).map(([v, , b]) => [v, b]));
+const KIND_LABEL = Object.fromEntries(CARD_KINDS.map(([v, l]) => [v, l]));
+const baseOf = (kind, slv) => BASES[kind][(Number(slv) || 4) - 1];
+// 先頭＋内部値・先頭＋実効値 のときの、先頭のカードの種類（実効値だけ のときは使わない）
+const kindOf = (d) => (state.skillMode === "eff" || !BASES[d.kind] ? "normal" : d.kind);
+const bloomBase = (d) => baseOf(d.kind, d.slv);
 
-// 先頭のスキルが種類で決まるもの（特訓後・バチャシン特訓前）。ふつう・ユニット特訓前は null
-function fixedLeader(d) {
-  if (kindOf(d) === "trained") {
-    const rank = num(d.rank);
-    if (rank === null) return { error: "キャラランクを入れてください" };
-    if (!Number.isInteger(rank) || rank < 1 || rank > 100) return { error: "キャラランクは 1〜100 で入れてください" };
-    return { leader: bloomBase(d) + Math.min(50, Math.floor(rank / 2)) };
+// 1枚の値。種類で決まるもの（ユニット特訓前・％を入れる 以外）。{ v } か { error }
+function cardValue(kind, slv, rank, units) {
+  if (kind === "trained") {
+    const r = num(rank);
+    if (r === null) return { error: "ブルフェス特訓後のキャラランクを入れてください" };
+    if (!Number.isInteger(r) || r < 1 || r > 100) return { error: "キャラランクは 1〜100 で入れてください" };
+    return { v: baseOf(kind, slv) + Math.min(50, Math.floor(r / 2)) };
   }
-  if (kindOf(d) === "vs") return { leader: bloomBase(d) + 30 * Math.min(2, Number(d.units ?? 2)) };
-  return null;
+  if (kind === "vs") return { v: baseOf(kind, slv) + 30 * Math.min(2, Number(units ?? 2)) };
+  return { v: baseOf(kind, slv) };
 }
 
+// 先頭のスキルが種類で決まるもの。％を入れる・ユニット特訓前は null
+function fixedLeader(d) {
+  const kind = kindOf(d);
+  if (kind === "normal" || kind === "unit") return null;
+  const r = cardValue(kind, d.slv, d.rank, d.units);
+  return r.error ? r : { leader: r.v };
+}
+
+// 5枚ぶん：1枚ずつの種類から、いちばん低い・平均・いちばん高い の5枚を出す
+// （ユニット特訓前ブルフェスは、ほかの4人のだれを引くかで変わる。ほかにユニット特訓前がいれば、その人の最大値を使う）
+function cardsFromKinds(d) {
+  const kinds = [0, 1, 2, 3, 4].map((k) => (BASES[(d.cardKind || [])[k]] ? d.cardKind[k] : "normal"));
+  const vals = [];
+  for (let k = 0; k < 5; k++) {
+    const kind = kinds[k];
+    if (kind === "normal") {
+      const v = num(d.skills[k]);
+      if (k === 0 && v === null) return { error: "先頭のスキルを入れてください" };
+      if (Number.isNaN(v) || (v !== null && v < 0)) return { error: "スキルは数で入れてください" };
+      vals.push(v ?? 0);
+    } else if (kind === "unit") {
+      vals.push(null);
+    } else {
+      const r = cardValue(kind, (d.cardSlv || [])[k], (d.cardRank || [])[k], (d.cardUnits || [])[k]);
+      if (r.error) return { error: `${k ? `${k + 1}枚目` : "先頭"}：${r.error}` };
+      vals.push(r.v);
+    }
+  }
+  // ユニット特訓前どうしで引き合うときの「最大値」：ユニット特訓前でないほかのカードのいちばん高い値を引いたとき
+  const unitMax = (k) => baseOf("unit", (d.cardSlv || [])[k]) + 0.5 * Math.max(0, ...vals.filter((v, j) => j !== k && v !== null));
+  const refOf = (j) => (vals[j] === null ? unitMax(j) : vals[j]);
+  const low = [...vals], mid = [...vals], high = [...vals];
+  for (let k = 0; k < 5; k++) {
+    if (kinds[k] !== "unit") continue;
+    const refs = [0, 1, 2, 3, 4].filter((j) => j !== k).map(refOf);
+    const b = baseOf("unit", (d.cardSlv || [])[k]);
+    low[k] = b + 0.5 * Math.min(...refs);
+    mid[k] = b + 0.5 * refs.reduce((a, x) => a + x, 0) / 4;
+    high[k] = b + 0.5 * Math.max(...refs);
+  }
+  return { kinds, low, mid, high };
+}
 // ---- 開いたときの突き合わせ（AN の estimate_multi で出した値）--------------------------------
 const CHECKS = [
   [36.0, 250.0, "252.5", null, 10, 3606097, 41300],
@@ -352,29 +412,20 @@ function evaluate(deck) {
   if (Number.isNaN(power) || power <= 0) return { error: "総合力は数で入れてください" };
   const bonus = parseDecimal(deck.bonus === "" ? "0" : deck.bonus);
   if (!bonus) return { error: "イベボは 252.5 のような数で入れてください" };
-  const kind = kindOf(deck);
-  const fixed = fixedLeader(deck);
+  const kind = state.skillMode === "cards" ? "normal" : kindOf(deck);
+  const fixed = state.skillMode === "cards" ? null : fixedLeader(deck);
   if (fixed && fixed.error) return { error: fixed.error };
-  let eff, internal = null, skills, low = null, high = null;
+  let eff, internal = null, skills, low = null, high = null, slots = null;
   if (state.skillMode === "cards") {
-    // 外の skills へ入れるので、ここで同じ名前を const で作らない（作ると代入で止まり、5枚ぶんの計算が出なかった。2026-11-04）
-    const raw = deck.skills.map(num);
-    if (kind === "normal" && raw[0] === null) return { error: "先頭のスキルを入れてください" };
-    if (raw.some((s) => Number.isNaN(s) || (s !== null && s < 0))) return { error: "スキルは数で入れてください" };
-    const filled = raw.map((s) => s ?? 0);
-    if (fixed) filled[0] = fixed.leader;
-    if (kind === "unit") {
-      // 後ろ4枚のだれを引くかで変わる。いちばん低い・平均・いちばん高い の3通り
-      const back = filled.slice(1);
-      const b = bloomBase(deck);
-      filled[0] = b + back.reduce((a, x) => a + x, 0) / 4 * 0.5;
-      low = [b + Math.min(...back) * 0.5, ...back];
-      high = [b + Math.max(...back) * 0.5, ...back];
-    }
-    if (filled.some((s) => s > 160 + 1e-9)) return { error: "1枚のスキルは 160 までです" };
-    skills = filled;
-    eff = effectiveOf(filled);
-    internal = filled.reduce((a, b) => a + b, 0);
+    // 1枚ずつ種類とスキルレベルを選べる（2026-12-11 ageha「先頭も後ろも全部選択してスキルレベル選択して」）
+    const c = cardsFromKinds(deck);
+    if (c.error) return { error: c.error };
+    if (c.high.some((s) => s > 160 + 1e-9)) return { error: "1枚のスキルは 160 までです" };
+    slots = c;
+    skills = c.mid;
+    eff = effectiveOf(skills);
+    internal = skills.reduce((a, b) => a + b, 0);
+    if (c.low.some((v, k) => v !== c.high[k])) { low = c.low; high = c.high; }
   } else if (state.skillMode === "leadInt" || state.skillMode === "leadEff") {
     // 先頭のスキル＋内部値 → 実効値、先頭のスキル＋実効値 → 内部値（2026-11-09 ageha）
     let leader = fixed ? fixed.leader : num(deck.leader);
@@ -412,7 +463,8 @@ function evaluate(deck) {
     skills = skillsFromEffective(eff);
   }
   const main = finish(skills, eff, internal, power, bonus);
-  if (main.error || !low || low[0] === high[0]) return main;
+  if (!main.error && slots) main.slots = slots;
+  if (main.error || !low) return main;
   // ユニット特訓前：いちばん低い・高い場合も出す（ageha「最大と最低が出るように」）
   const lo = finish(low, effectiveOf(low), low.reduce((a, b) => a + b, 0), power, bonus);
   const hi = finish(high, effectiveOf(high), high.reduce((a, b) => a + b, 0), power, bonus);
@@ -437,22 +489,44 @@ function finish(skills, eff, internal, power, bonus) {
   return { eff, internal, leader: skills[0], ...out };
 }
 
-// 先頭のカードの種類・スキルレベル・キャラランク・ほかのユニットの数（「実効値だけ」のときは出さない）
+const opt = (v, label, cur) => `<option value="${v}"${String(cur) === String(v) ? " selected" : ""}>${label}</option>`;
+const slvSelect = (f, k, kind, cur) =>
+  `<select data-f="${f}"${k === null ? "" : ` data-k="${k}"`} data-re="1" aria-label="スキルレベル">${[4, 3, 2, 1].map((n) => opt(n, `SLv${n}（${BASES[kind][n - 1]}%${kind === "trained" || kind === "unit" || kind === "vs" ? "＋" : ""}）`, cur ?? 4)).join("")}</select>`;
+const unitsSelect = (f, k, cur) =>
+  `<select data-f="${f}"${k === null ? "" : ` data-k="${k}"`} data-re="1" aria-label="ほかのユニット">${[2, 1, 0].map((n) => opt(n, n ? `ほかのユニット${n}種類（+${n * 30}%）` : "ほかのユニットなし", cur ?? 2)).join("")}</select>`;
+
+// 先頭＋内部値・先頭＋実効値 のときの、先頭のカードの種類（5枚ぶん は1枚ずつ、実効値だけ は出さない）
 function kindControls(d) {
-  if (state.skillMode === "eff") return "";
+  if (state.skillMode === "eff" || state.skillMode === "cards") return "";
   const kind = kindOf(d);
-  const opt = (v, label, cur) => `<option value="${v}"${String(cur) === String(v) ? " selected" : ""}>${label}</option>`;
   const extra = kind === "trained"
     ? `<div><label>キャラランク</label><input data-f="rank" inputmode="numeric" placeholder="例 80" value="${esc(d.rank ?? "")}"></div>`
     : kind === "vs"
-      ? `<div><label>ほかのユニット</label><select data-f="units" data-re="1">${[2, 1, 0].map((n) => opt(n, n ? `${n}種類（+${n * 30}%）` : "なし", d.units ?? 2)).join("")}</select></div>`
+      ? `<div><label>ほかのユニット</label>${unitsSelect("units", null, d.units)}</div>`
       : kind === "unit"
-        ? `<div class="kind-note">${state.skillMode === "cards" ? "先頭は後ろ4枚から出します（だれを引くかで幅が出ます）" : "残り4枚は同じ値とみなして先頭を出します"}</div>`
+        ? `<div class="kind-note">残り4枚は同じ値とみなして先頭を出します</div>`
         : "";
   return `<div class="grid g3" style="margin-bottom:10px">
-      <div><label>先頭のカード</label><select data-f="kind" data-re="1">${KINDS.map(([v, label]) => opt(v, label, kind)).join("")}</select></div>
-      ${kind === "normal" ? "" : `<div><label>スキルレベル</label><select data-f="slv" data-re="1">${[4, 3, 2, 1].map((n) => opt(n, `SLv${n}（基本 ${BLOOM_BASE[kind][n - 1]}%）`, d.slv ?? 4)).join("")}</select></div>`}
+      <div><label>先頭のカード</label><select data-f="kind" data-re="1">${CARD_KINDS.map(([v, label]) => opt(v, label, kind)).join("")}</select></div>
+      ${kind === "normal" ? "" : `<div><label>スキルレベル</label>${slvSelect("slv", null, kind, d.slv)}</div>`}
       ${extra}
+    </div>`;
+}
+
+// 5枚ぶん：1枚ずつ 種類・スキルレベル・（％／キャラランク／ほかのユニット）
+function cardSlot(d, k) {
+  const kind = BASES[(d.cardKind || [])[k]] ? d.cardKind[k] : "normal";
+  const label = k === 0 ? "先頭" : `${k + 1}枚目`;
+  const extra = kind === "normal"
+    ? `<input data-f="skill" data-k="${k}" inputmode="decimal" placeholder="${k === 0 ? "例 160" : "例 150"}" value="${esc(d.skills[k])}" aria-label="${label}のスキル（％）">`
+    : kind === "trained"
+      ? `<input data-f="cr" data-k="${k}" inputmode="numeric" placeholder="キャラランク 例 80" value="${esc((d.cardRank || [])[k] ?? "")}" aria-label="${label}のキャラランク">`
+      : kind === "vs" ? unitsSelect("cu", k, (d.cardUnits || [])[k]) : "";
+  return `<div class="slot"><label>${label}</label>
+      <select data-f="ck" data-k="${k}" data-re="1" aria-label="${label}のカードの種類">${CARD_KINDS.map(([v, l]) => opt(v, l, kind)).join("")}</select>
+      ${kind === "normal" ? "" : slvSelect("cs", k, kind, (d.cardSlv || [])[k])}
+      ${extra}
+      <div class="slotval" data-sv="${k}"></div>
     </div>`;
 }
 
@@ -474,7 +548,7 @@ function renderDecks() {
         <div class="${state.skillMode === "eff" || state.skillMode === "leadEff" ? "" : "hidden"}"><label>実効値（％）</label><input data-f="eff" inputmode="decimal" placeholder="例 250" value="${esc(d.eff)}"></div>
       </div>
       <div class="grid g5 skills ${state.skillMode === "cards" ? "" : "hidden"}" style="margin-top:10px">
-        ${d.skills.map((s, k) => `<div class="${k === 0 && kindOf(d) !== "normal" ? "hidden" : ""}"><label>${k === 0 ? "先頭のスキル" : `${k + 1}枚目`}</label><input data-f="skill" data-k="${k}" inputmode="decimal" placeholder="${k === 0 ? "例 160" : "例 150"}" value="${esc(s)}"></div>`).join("")}
+        ${d.skills.map((_s, k) => cardSlot(d, k)).join("")}
       </div>
       <div class="out" data-out></div>
     </section>`).join("");
@@ -486,12 +560,19 @@ function update() {
   document.querySelectorAll(".deck").forEach((el, i) => {
     const r = results[i];
     const out = el.querySelector("[data-out]");
+    // 5枚ぶん：種類で決まったカードの値を、その欄の下に出す（ユニット特訓前は幅）
+    el.querySelectorAll("[data-sv]").forEach((sv) => {
+      const k = Number(sv.dataset.sv);
+      const s = (r && r.slots) || cardsFromKinds(state.decks[i]);  // 総合力がまだでも出す
+      sv.textContent = !s || s.error || s.kinds[k] === "normal" ? ""
+        : s.low[k] === s.high[k] ? `${fmt1(s.mid[k])}%` : `${fmt1(s.low[k])}〜${fmt1(s.high[k])}%`;
+    });
     if (r.empty) out.innerHTML = `<span>総合力を入れると計算します</span>`;
     else if (r.error) out.innerHTML = `<span class="err">${esc(r.error)}</span>`;
     else {
       // ユニット特訓前は「いちばん低い〜高い」で出す。順位は平均（ランダムなので平均がいちばん起きやすい）
       const span = (f, key) => (r.lo ? `${f(r.lo[key])}〜${f(r.hi[key])}` : f(r[key]));
-      const showLeader = kindOf(state.decks[i]) !== "normal";
+      const showLeader = state.skillMode === "cards" ? r.slots && r.slots.kinds[0] !== "normal" : kindOf(state.decks[i]) !== "normal";
       out.innerHTML =
         (showLeader ? `<span>先頭 <b>${span(fmt1, "leader")}%</b></span>` : "") +
         `<span>実効値 <b>${span(fmt1, "eff")}%</b></span>` +
@@ -524,7 +605,10 @@ document.getElementById("decks").addEventListener("input", (e) => {
   if (!deckEl) return;
   const d = state.decks[Number(deckEl.dataset.i)];
   const f = e.target.dataset.f;
-  if (f === "skill") d.skills[Number(e.target.dataset.k)] = e.target.value;
+  const k = Number(e.target.dataset.k);
+  const arr = { ck: "cardKind", cs: "cardSlv", cr: "cardRank", cu: "cardUnits" }[f];
+  if (f === "skill") d.skills[k] = e.target.value;
+  else if (arr) { d[arr] = d[arr] || ["normal", "normal", "normal", "normal", "normal"].map(() => null); d[arr][k] = e.target.value; }
   else if (f) d[f] = e.target.value;
   // 種類などを変えたら、出す欄が変わるので作り直す
   if (e.target.dataset.re) renderDecks(); else update();
