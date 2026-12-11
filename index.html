@@ -83,6 +83,7 @@ input:focus, select:focus { outline: 2px solid #00a8fc; outline-offset: -1px; bo
 .out { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line); font-size: 14px; color: var(--muted); }
 .out b { color: var(--text); font-size: 15px; font-variant-numeric: tabular-nums; }
 .out .pt b { color: #f2f3f5; font-size: 22px; }
+.kind-note { align-self: end; font-size: 14px; color: var(--muted); padding-bottom: 12px; }
 .err { color: var(--danger); font-size: 14px; margin-top: 8px; }
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); font-size: 14px; }
@@ -269,6 +270,29 @@ function effectiveOf(skills) {
   return leader + rest.reduce((a, b) => a + b, 0) * 0.2;
 }
 
+// ---- 先頭のカードの種類（ブルフェス）----------------------------------------------------------
+// ゲームのデータ（skills.json の skill 22・23・24）から。スキルレベル1〜4で変わるのは基本の％だけで、
+// 上乗せ（キャラランク・ほかのユニット・ほかの1人の半分）はどのレベルでも同じ（2026-12-11 ageha）
+//   特訓後：基本 ＋ キャラランク2ごとに +1%（+50 まで）
+//   ユニット特訓前：基本 ＋ 編成からランダムに選んだほかの1人のスキル × 0.5
+//   バチャシン特訓前：基本 ＋ 自分と違うユニット1種類につき 30%（2種類まで）
+const BLOOM_BASE = { trained: [90, 95, 100, 110], unit: [60, 65, 70, 80], vs: [70, 75, 80, 90] };
+const KINDS = [["normal", "ふつうのカード"], ["trained", "ブルフェス特訓後"], ["unit", "ユニット特訓前ブルフェス"], ["vs", "バチャシン特訓前ブルフェス"]];
+const kindOf = (d) => (state.skillMode === "eff" || !BLOOM_BASE[d.kind] ? "normal" : d.kind);
+const bloomBase = (d) => BLOOM_BASE[d.kind][(Number(d.slv) || 4) - 1];
+
+// 先頭のスキルが種類で決まるもの（特訓後・バチャシン特訓前）。ふつう・ユニット特訓前は null
+function fixedLeader(d) {
+  if (kindOf(d) === "trained") {
+    const rank = num(d.rank);
+    if (rank === null) return { error: "キャラランクを入れてください" };
+    if (!Number.isInteger(rank) || rank < 1 || rank > 100) return { error: "キャラランクは 1〜100 で入れてください" };
+    return { leader: bloomBase(d) + Math.min(50, Math.floor(rank / 2)) };
+  }
+  if (kindOf(d) === "vs") return { leader: bloomBase(d) + 30 * Math.min(2, Number(d.units ?? 2)) };
+  return null;
+}
+
 // ---- 開いたときの突き合わせ（AN の estimate_multi で出した値）--------------------------------
 const CHECKS = [
   [36.0, 250.0, "252.5", null, 10, 3606097, 41300],
@@ -304,7 +328,7 @@ const SOLO_CHECKS = [
 
 // ---- 画面 ---------------------------------------------------------------------------------
 const KEY = "pt-compare-v1";
-const blankDeck = (n) => ({ name: `編成${n}`, power: "", bonus: "", skills: ["", "", "", "", ""], eff: "", leader: "", internal: "" });
+const blankDeck = (n) => ({ name: `編成${n}`, power: "", bonus: "", skills: ["", "", "", "", ""], eff: "", leader: "", internal: "", kind: "normal", slv: 4, rank: "", units: 2 });
 let state = { live: "multi", lb: 0, skillMode: "cards", roomMode: "same", room: ["", "", "", ""], roomEff: "", decks: [blankDeck(1), blankDeck(2)] };
 try {
   const saved = JSON.parse(localStorage.getItem(KEY) || "null");
@@ -328,34 +352,51 @@ function evaluate(deck) {
   if (Number.isNaN(power) || power <= 0) return { error: "総合力は数で入れてください" };
   const bonus = parseDecimal(deck.bonus === "" ? "0" : deck.bonus);
   if (!bonus) return { error: "イベボは 252.5 のような数で入れてください" };
-  let eff, internal = null, skills;
+  const kind = kindOf(deck);
+  const fixed = fixedLeader(deck);
+  if (fixed && fixed.error) return { error: fixed.error };
+  let eff, internal = null, skills, low = null, high = null;
   if (state.skillMode === "cards") {
     // 外の skills へ入れるので、ここで同じ名前を const で作らない（作ると代入で止まり、5枚ぶんの計算が出なかった。2026-11-04）
     const raw = deck.skills.map(num);
-    if (raw[0] === null) return { error: "先頭のスキルを入れてください" };
+    if (kind === "normal" && raw[0] === null) return { error: "先頭のスキルを入れてください" };
     if (raw.some((s) => Number.isNaN(s) || (s !== null && s < 0))) return { error: "スキルは数で入れてください" };
     const filled = raw.map((s) => s ?? 0);
-    if (filled.some((s) => s > 160)) return { error: "1枚のスキルは 160 までです" };
+    if (fixed) filled[0] = fixed.leader;
+    if (kind === "unit") {
+      // 後ろ4枚のだれを引くかで変わる。いちばん低い・平均・いちばん高い の3通り
+      const back = filled.slice(1);
+      const b = bloomBase(deck);
+      filled[0] = b + back.reduce((a, x) => a + x, 0) / 4 * 0.5;
+      low = [b + Math.min(...back) * 0.5, ...back];
+      high = [b + Math.max(...back) * 0.5, ...back];
+    }
+    if (filled.some((s) => s > 160 + 1e-9)) return { error: "1枚のスキルは 160 までです" };
     skills = filled;
     eff = effectiveOf(filled);
     internal = filled.reduce((a, b) => a + b, 0);
   } else if (state.skillMode === "leadInt" || state.skillMode === "leadEff") {
     // 先頭のスキル＋内部値 → 実効値、先頭のスキル＋実効値 → 内部値（2026-11-09 ageha）
-    const leader = num(deck.leader);
-    if (leader === null) return { error: "先頭のスキルを入れてください" };
-    if (Number.isNaN(leader) || leader <= 0) return { error: "先頭のスキルは数で入れてください" };
-    if (leader > 160) return { error: "先頭のスキルは 160 までです" };
+    let leader = fixed ? fixed.leader : num(deck.leader);
+    if (kind === "normal") {
+      if (leader === null) return { error: "先頭のスキルを入れてください" };
+      if (Number.isNaN(leader) || leader <= 0) return { error: "先頭のスキルは数で入れてください" };
+      if (leader > 160) return { error: "先頭のスキルは 160 までです" };
+    }
     if (state.skillMode === "leadInt") {
       internal = num(deck.internal);
       if (internal === null) return { error: "内部値を入れてください" };
       if (Number.isNaN(internal) || internal <= 0) return { error: "内部値は数で入れてください" };
       if (internal > 800) return { error: "内部値の最高は 800 です" };
+      // ユニット特訓前：先頭 ＝ 基本 ＋ 残り4枚の平均 × 0.5（残り4枚は同じ値とみなすので、だれを引いても同じ）
+      if (kind === "unit") leader = (8 * bloomBase(deck) + internal) / 9;
       if (internal < leader) return { error: "内部値が先頭のスキルより小さくなっています" };
     } else {
       eff = num(deck.eff);
       if (eff === null) return { error: "実効値を入れてください" };
       if (Number.isNaN(eff) || eff <= 0) return { error: "実効値は数で入れてください" };
       if (eff > 288) return { error: "実効値の最高は 288 です" };
+      if (kind === "unit") leader = bloomBase(deck) + (eff - bloomBase(deck)) / 1.3 * 0.5;
       if (eff < leader) return { error: "実効値が先頭のスキルより小さくなっています" };
       internal = internalFromLeaderEffective(leader, eff);
       if (internal > 800 + 1e-9) return { error: `この先頭と実効値だと内部値が ${fmt1(internal)} になり、最高の 800 を超えます` };
@@ -370,7 +411,16 @@ function evaluate(deck) {
     if (eff > 288) return { error: "実効値の最高は 288 です" };
     skills = skillsFromEffective(eff);
   }
-  if (state.live === "solo") return { eff, internal, ...estimateSolo(power, skills, bonus, state.lb) };
+  const main = finish(skills, eff, internal, power, bonus);
+  if (main.error || !low || low[0] === high[0]) return main;
+  // ユニット特訓前：いちばん低い・高い場合も出す（ageha「最大と最低が出るように」）
+  const lo = finish(low, effectiveOf(low), low.reduce((a, b) => a + b, 0), power, bonus);
+  const hi = finish(high, effectiveOf(high), high.reduce((a, b) => a + b, 0), power, bonus);
+  return { ...main, lo, hi };
+}
+
+function finish(skills, eff, internal, power, bonus) {
+  if (state.live === "solo") return { eff, internal, leader: skills[0], ...estimateSolo(power, skills, bonus, state.lb) };
   let roomPowers = null, roomEff = null;
   if (state.roomMode === "set") {
     const r = state.room.map(num);
@@ -384,7 +434,26 @@ function evaluate(deck) {
     }
   }
   const out = estimateMulti(power, eff, bonus, state.lb, roomPowers, roomEff);
-  return { eff, internal, ...out };
+  return { eff, internal, leader: skills[0], ...out };
+}
+
+// 先頭のカードの種類・スキルレベル・キャラランク・ほかのユニットの数（「実効値だけ」のときは出さない）
+function kindControls(d) {
+  if (state.skillMode === "eff") return "";
+  const kind = kindOf(d);
+  const opt = (v, label, cur) => `<option value="${v}"${String(cur) === String(v) ? " selected" : ""}>${label}</option>`;
+  const extra = kind === "trained"
+    ? `<div><label>キャラランク</label><input data-f="rank" inputmode="numeric" placeholder="例 80" value="${esc(d.rank ?? "")}"></div>`
+    : kind === "vs"
+      ? `<div><label>ほかのユニット</label><select data-f="units" data-re="1">${[2, 1, 0].map((n) => opt(n, n ? `${n}種類（+${n * 30}%）` : "なし", d.units ?? 2)).join("")}</select></div>`
+      : kind === "unit"
+        ? `<div class="kind-note">${state.skillMode === "cards" ? "先頭は後ろ4枚から出します（だれを引くかで幅が出ます）" : "残り4枚は同じ値とみなして先頭を出します"}</div>`
+        : "";
+  return `<div class="grid g3" style="margin-bottom:10px">
+      <div><label>先頭のカード</label><select data-f="kind" data-re="1">${KINDS.map(([v, label]) => opt(v, label, kind)).join("")}</select></div>
+      ${kind === "normal" ? "" : `<div><label>スキルレベル</label><select data-f="slv" data-re="1">${[4, 3, 2, 1].map((n) => opt(n, `SLv${n}（基本 ${BLOOM_BASE[kind][n - 1]}%）`, d.slv ?? 4)).join("")}</select></div>`}
+      ${extra}
+    </div>`;
 }
 
 function renderDecks() {
@@ -396,15 +465,16 @@ function renderDecks() {
         <button class="btn ghost" data-act="copy" title="この編成を写して足す"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>写す</button>
         <button class="btn ghost" data-act="del" title="この編成を消す"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>消す</button>
       </div>
+      ${kindControls(d)}
       <div class="grid ${state.skillMode === "leadInt" || state.skillMode === "leadEff" ? "g4" : "g3"}">
         <div><label>総合力</label><input data-f="power" inputmode="decimal" placeholder="例 36.0" value="${esc(d.power)}"></div>
         <div><label>イベボ（％）</label><input data-f="bonus" inputmode="decimal" placeholder="例 252.5" value="${esc(d.bonus)}"></div>
-        <div class="${state.skillMode === "leadInt" || state.skillMode === "leadEff" ? "" : "hidden"}"><label>先頭のスキル（％）</label><input data-f="leader" inputmode="decimal" placeholder="例 160" value="${esc(d.leader ?? "")}"></div>
+        <div class="${(state.skillMode === "leadInt" || state.skillMode === "leadEff") && kindOf(d) === "normal" ? "" : "hidden"}"><label>先頭のスキル（％）</label><input data-f="leader" inputmode="decimal" placeholder="例 160" value="${esc(d.leader ?? "")}"></div>
         <div class="${state.skillMode === "leadInt" ? "" : "hidden"}"><label>内部値</label><input data-f="internal" inputmode="decimal" placeholder="例 760" value="${esc(d.internal ?? "")}"></div>
         <div class="${state.skillMode === "eff" || state.skillMode === "leadEff" ? "" : "hidden"}"><label>実効値（％）</label><input data-f="eff" inputmode="decimal" placeholder="例 250" value="${esc(d.eff)}"></div>
       </div>
       <div class="grid g5 skills ${state.skillMode === "cards" ? "" : "hidden"}" style="margin-top:10px">
-        ${d.skills.map((s, k) => `<div><label>${k === 0 ? "先頭のスキル" : `${k + 1}枚目`}</label><input data-f="skill" data-k="${k}" inputmode="decimal" placeholder="${k === 0 ? "例 160" : "例 150"}" value="${esc(s)}"></div>`).join("")}
+        ${d.skills.map((s, k) => `<div class="${k === 0 && kindOf(d) !== "normal" ? "hidden" : ""}"><label>${k === 0 ? "先頭のスキル" : `${k + 1}枚目`}</label><input data-f="skill" data-k="${k}" inputmode="decimal" placeholder="${k === 0 ? "例 160" : "例 150"}" value="${esc(s)}"></div>`).join("")}
       </div>
       <div class="out" data-out></div>
     </section>`).join("");
@@ -418,11 +488,18 @@ function update() {
     const out = el.querySelector("[data-out]");
     if (r.empty) out.innerHTML = `<span>総合力を入れると計算します</span>`;
     else if (r.error) out.innerHTML = `<span class="err">${esc(r.error)}</span>`;
-    else out.innerHTML =
-      `<span>実効値 <b>${fmt1(r.eff)}%</b></span>` +
-      (r.internal !== null ? `<span>内部値 <b>${fmt1(r.internal)}</b></span>` : "") +
-      `<span>スコア <b>${fmt(r.score)}</b></span>` +
-      `<span class="pt">1回 <b>${fmt(r.point)} Pt</b></span>`;
+    else {
+      // ユニット特訓前は「いちばん低い〜高い」で出す。順位は平均（ランダムなので平均がいちばん起きやすい）
+      const span = (f, key) => (r.lo ? `${f(r.lo[key])}〜${f(r.hi[key])}` : f(r[key]));
+      const showLeader = kindOf(state.decks[i]) !== "normal";
+      out.innerHTML =
+        (showLeader ? `<span>先頭 <b>${span(fmt1, "leader")}%</b></span>` : "") +
+        `<span>実効値 <b>${span(fmt1, "eff")}%</b></span>` +
+        (r.internal !== null ? `<span>内部値 <b>${span(fmt1, "internal")}</b></span>` : "") +
+        `<span>スコア <b>${span(fmt, "score")}</b></span>` +
+        `<span class="pt">1回 <b>${span(fmt, "point")} Pt</b></span>` +
+        (r.lo ? `<span>順位は平均の ${fmt(r.point)} Pt で比べます</span>` : "");
+    }
   });
   const ok = results.map((r, i) => ({ r, i })).filter((x) => !x.r.empty && !x.r.error);
   ok.sort((a, b) => b.r.point - a.r.point || b.r.score - a.r.score);
@@ -449,7 +526,8 @@ document.getElementById("decks").addEventListener("input", (e) => {
   const f = e.target.dataset.f;
   if (f === "skill") d.skills[Number(e.target.dataset.k)] = e.target.value;
   else if (f) d[f] = e.target.value;
-  update();
+  // 種類などを変えたら、出す欄が変わるので作り直す
+  if (e.target.dataset.re) renderDecks(); else update();
 });
 document.getElementById("decks").addEventListener("click", (e) => {
   const act = e.target.dataset.act;
