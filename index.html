@@ -168,7 +168,7 @@ tr.top td:last-child { border-radius: 0 6px 6px 0; }
       <h3>入れ方</h3>
       <p>総合力は「上3桁」（36.0 ＝ 36.0万）でも、360000 のように全部入れても大丈夫です。</p>
       <p>「先頭＋内部値」は実効値を、「先頭＋実効値」は内部値を出します（残り4枚は同じ値とみなして計算します）。</p>
-      <p>「5枚ぶん」は1枚ずつカードの種類とスキルレベルを選べます。ユニット特訓前ブルフェスは、ほかの4枚のだれを引くかで変わるので、いちばん低い〜高いで出します（順位は平均で比べます）。カラフェス・130%・誕生日は、条件を満たしたときの最大の値です。</p>
+      <p>「5枚ぶん」は1枚ずつカードの種類・ユニット・スキルレベルを選べます。同ユニット（150%）とバチャシン特訓前ブルフェスは、選んだユニットから数えます（ユニバチャは付いているユニットのメンバーとして数えます）。ユニット特訓前ブルフェスは、ほかの4枚のだれを引くかで変わるので、いちばん低い〜高いで出します（順位は平均で比べます）。カラフェス・130%・誕生日は、条件を満たしたときの最大の値です。</p>
       <p>入れた内容はこのブラウザにだけ残ります。</p>
     </div>
     <div>
@@ -279,11 +279,25 @@ function effectiveOf(skills) {
 //   ブルフェス特訓後：基本 ＋ キャラランク2ごとに +1%（+50 まで）
 //   ユニット特訓前ブルフェス：基本 ＋ 編成からランダムに選んだほかの1人のスキルの最大値 × 0.5
 //   バチャシン特訓前ブルフェス：基本 ＋ 自分と違うユニット1種類につき 30%（2種類まで）
+//   同ユニット（150%）：基本 ＋ 自分を除く同じユニットのメンバー1人につき +10%、全員一致で更に +10%
 // スキルレベルで変わるのは基本だけで、上乗せはどのレベルでも同じ
+
+// 5枚ぶんで1枚ずつ選ぶユニット。バチャはユニバチャ（どのユニットに付いているか）も選ぶ（2026-12-11 ageha）
+// ユニバチャは、付いているユニットのメンバーとして数える
+const UNITS = [
+  ["", "ユニット"],
+  ["light_sound", "Leo/need"], ["idol", "MORE MORE JUMP！"], ["street", "Vivid BAD SQUAD"],
+  ["theme_park", "ワンダーランズ×ショウタイム"], ["school_refusal", "25時、ナイトコードで。"],
+  ["vs", "バチャシン（無所属）"],
+  ["vs:light_sound", "バチャシン（Leo/need）"], ["vs:idol", "バチャシン（MORE MORE JUMP！）"], ["vs:street", "バチャシン（Vivid BAD SQUAD）"],
+  ["vs:theme_park", "バチャシン（ワンダーランズ×ショウタイム）"], ["vs:school_refusal", "バチャシン（25時、ナイトコードで。）"],
+];
+const unitKey = (u) => (String(u || "").startsWith("vs:") ? String(u).slice(3) : String(u || ""));
 const CARD_KINDS = [
   ["normal", "％を入れる", null],
   ["s120", "スコアアップ（120%）", [100, 105, 110, 120]],
   ["s130", "PERFECTでスコアアップ（130%）", [110, 115, 120, 130]],
+  ["sameunit", "同ユニット（150%）", [80, 85, 90, 100]],
   ["judge", "判定強化", [80, 85, 90, 100]],
   ["heal", "回復", [80, 85, 90, 100]],
   ["birthday", "誕生日", [60, 65, 70, 80]],
@@ -315,6 +329,10 @@ function cardValue(kind, slv, rank, units) {
 function fixedLeader(d) {
   const kind = kindOf(d);
   if (kind === "normal" || kind === "unit") return null;
+  if (kind === "sameunit") {
+    const same = Math.min(4, Number(d.same ?? 4));
+    return { leader: baseOf(kind, d.slv) + 10 * same + (same === 4 ? 10 : 0) };
+  }
   const r = cardValue(kind, d.slv, d.rank, d.units);
   return r.error ? r : { leader: r.v };
 }
@@ -323,9 +341,27 @@ function fixedLeader(d) {
 // （ユニット特訓前ブルフェスは、ほかの4人のだれを引くかで変わる。ほかにユニット特訓前がいれば、その人の最大値を使う）
 function cardsFromKinds(d) {
   const kinds = [0, 1, 2, 3, 4].map((k) => (BASES[(d.cardKind || [])[k]] ? d.cardKind[k] : "normal"));
-  const vals = [];
+  const units = [0, 1, 2, 3, 4].map((k) => unitKey((d.cardUnit || [])[k]));
+  const vals = [], notes = ["", "", "", "", ""];
   for (let k = 0; k < 5; k++) {
     const kind = kinds[k];
+    const others = units.filter((u, j) => j !== k);
+    if (kind === "sameunit") {
+      // 自分を除く同じユニットのメンバー1人につき +10%、4人とも同じなら更に +10%
+      if (!units[k]) return { error: `${k ? `${k + 1}枚目` : "先頭"}：同ユニットのスキルは、そのカードのユニットを選んでください` };
+      const same = others.filter((u) => u === units[k]).length;
+      vals.push(baseOf(kind, (d.cardSlv || [])[k]) + 10 * same + (same === 4 ? 10 : 0));
+      notes[k] = `同じユニット${same}人`;
+      continue;
+    }
+    if (kind === "vs") {
+      // 自分（バチャシン）と違うユニットを2種類まで数える
+      const kinds2 = new Set(others.filter((u) => u && u !== "vs"));
+      const n = Math.min(2, kinds2.size);
+      vals.push(baseOf(kind, (d.cardSlv || [])[k]) + 30 * n);
+      notes[k] = n ? `ほかのユニット${n}種類` : "ほかのユニットなし";
+      continue;
+    }
     if (kind === "normal") {
       const v = num(d.skills[k]);
       if (k === 0 && v === null) return { error: "先頭のスキルを入れてください" };
@@ -334,7 +370,7 @@ function cardsFromKinds(d) {
     } else if (kind === "unit") {
       vals.push(null);
     } else {
-      const r = cardValue(kind, (d.cardSlv || [])[k], (d.cardRank || [])[k], (d.cardUnits || [])[k]);
+      const r = cardValue(kind, (d.cardSlv || [])[k], (d.cardRank || [])[k], 0);
       if (r.error) return { error: `${k ? `${k + 1}枚目` : "先頭"}：${r.error}` };
       vals.push(r.v);
     }
@@ -351,7 +387,7 @@ function cardsFromKinds(d) {
     mid[k] = b + 0.5 * refs.reduce((a, x) => a + x, 0) / 4;
     high[k] = b + 0.5 * Math.max(...refs);
   }
-  return { kinds, low, mid, high };
+  return { kinds, low, mid, high, notes };
 }
 // ---- 開いたときの突き合わせ（AN の estimate_multi で出した値）--------------------------------
 const CHECKS = [
@@ -503,6 +539,8 @@ function kindControls(d) {
     ? `<div><label>キャラランク</label><input data-f="rank" inputmode="numeric" placeholder="例 80" value="${esc(d.rank ?? "")}"></div>`
     : kind === "vs"
       ? `<div><label>ほかのユニット</label>${unitsSelect("units", null, d.units)}</div>`
+      : kind === "sameunit"
+        ? `<div><label>同じユニットのメンバー</label><select data-f="same" data-re="1">${[4, 3, 2, 1, 0].map((n) => opt(n, n === 4 ? "4人（全員一致 +50%）" : `${n}人（+${n * 10}%）`, d.same ?? 4)).join("")}</select></div>`
       : kind === "unit"
         ? `<div class="kind-note">残り4枚は同じ値とみなして先頭を出します</div>`
         : "";
@@ -521,9 +559,11 @@ function cardSlot(d, k) {
     ? `<input data-f="skill" data-k="${k}" inputmode="decimal" placeholder="${k === 0 ? "例 160" : "例 150"}" value="${esc(d.skills[k])}" aria-label="${label}のスキル（％）">`
     : kind === "trained"
       ? `<input data-f="cr" data-k="${k}" inputmode="numeric" placeholder="キャラランク 例 80" value="${esc((d.cardRank || [])[k] ?? "")}" aria-label="${label}のキャラランク">`
-      : kind === "vs" ? unitsSelect("cu", k, (d.cardUnits || [])[k]) : "";
+      : "";
+  const unit = (d.cardUnit || [])[k] ?? "";
   return `<div class="slot"><label>${label}</label>
       <select data-f="ck" data-k="${k}" data-re="1" aria-label="${label}のカードの種類">${CARD_KINDS.map(([v, l]) => opt(v, l, kind)).join("")}</select>
+      <select data-f="cun" data-k="${k}" aria-label="${label}のユニット">${UNITS.map(([v, l]) => opt(v, l, unit)).join("")}</select>
       ${kind === "normal" ? "" : slvSelect("cs", k, kind, (d.cardSlv || [])[k])}
       ${extra}
       <div class="slotval" data-sv="${k}"></div>
@@ -565,7 +605,7 @@ function update() {
       const k = Number(sv.dataset.sv);
       const s = (r && r.slots) || cardsFromKinds(state.decks[i]);  // 総合力がまだでも出す
       sv.textContent = !s || s.error || s.kinds[k] === "normal" ? ""
-        : s.low[k] === s.high[k] ? `${fmt1(s.mid[k])}%` : `${fmt1(s.low[k])}〜${fmt1(s.high[k])}%`;
+        : (s.low[k] === s.high[k] ? `${fmt1(s.mid[k])}%` : `${fmt1(s.low[k])}〜${fmt1(s.high[k])}%`) + (s.notes[k] ? `（${s.notes[k]}）` : "");
     });
     if (r.empty) out.innerHTML = `<span>総合力を入れると計算します</span>`;
     else if (r.error) out.innerHTML = `<span class="err">${esc(r.error)}</span>`;
@@ -606,7 +646,7 @@ document.getElementById("decks").addEventListener("input", (e) => {
   const d = state.decks[Number(deckEl.dataset.i)];
   const f = e.target.dataset.f;
   const k = Number(e.target.dataset.k);
-  const arr = { ck: "cardKind", cs: "cardSlv", cr: "cardRank", cu: "cardUnits" }[f];
+  const arr = { ck: "cardKind", cs: "cardSlv", cr: "cardRank", cun: "cardUnit" }[f];
   if (f === "skill") d.skills[k] = e.target.value;
   else if (arr) { d[arr] = d[arr] || ["normal", "normal", "normal", "normal", "normal"].map(() => null); d[arr][k] = e.target.value; }
   else if (f) d[f] = e.target.value;
