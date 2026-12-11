@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>編成Pt比べ・入れ方と計算</title>
+<!--
+  編成Pt比べ（pt-compare.html）の入れ方と計算の中身（2026-12-11 ageha「下のメモ書きは別のページに移して」）。
+  公開先では pt-compare/pt-compare-help.html、様子のページでは /pt-compare-help.html。
+-->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  /* Discord の暗い画面と同じ色（様子・シフト確認のページとそろえる。2026-11-04 ageha） */
+  --bg: #313338; --card: #2b2d31; --text: #dbdee1; --muted: #b5bac1; --line: #3f4147;
+  --accent: #4e5058; --accent-soft: #383a40; --on-accent: #ffffff; --gold: #f2f3f5; --gold-soft: #383a40;
+  --danger: #f23f43; --danger-soft: #2b2d31; --input: #1e1f22;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--text); font-variant-numeric: tabular-nums;
+  font-family: "BIZ UDPGothic", "Noto Sans JP", "Hiragino Sans", "Yu Gothic UI", sans-serif;
+  line-height: 1.7; font-size: 16px;
+}
+main { max-width: 860px; margin: 0 auto; padding: 20px 16px 60px; }
+h1 { font-size: 20px; line-height: 1.4; margin: 4px 0 2px; color: #f2f3f5; }
+.lead { color: var(--muted); margin: 0 0 16px; font-size: 14px; }
+.card { background: var(--card); border-radius: 6px; padding: 14px; margin-bottom: 12px; }
+.card h2 { font-size: 16px; margin: 0 0 10px; color: #f2f3f5; }
+label { display: block; font-size: 14px; color: var(--muted); margin-bottom: 4px; }
+input, select {
+  width: 100%; min-height: 44px; padding: 8px 10px; font: inherit; color: var(--text); background: var(--input);
+  border: 0; border-radius: 4px; min-width: 0;
+}
+input:focus, select:focus { outline: 2px solid #00a8fc; outline-offset: -1px; border-color: transparent; }
+.grid { display: grid; gap: 10px; }
+.g3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.g4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.g5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+@media (max-width: 600px) {
+  .g3, .g4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .g5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* スキル5枚は、先頭を1段で、残り4枚を2×2に */
+  .g5.skills > div:first-child { grid-column: 1 / -1; }
+}
+/* 順位：スマホは縦並び、広い画面は表 */
+.ranklist { list-style: none; margin: 0; padding: 0; }
+.ranklist li { display: grid; grid-template-columns: auto 1fr auto; column-gap: 12px; align-items: baseline;
+  padding: 10px 0; border-bottom: 1px solid var(--line); }
+.ranklist li:last-child { border-bottom: 0; }
+.ranklist .rk { color: var(--muted); font-size: 14px; }
+.ranklist .nm { font-weight: 700; color: var(--text); overflow-wrap: anywhere; }
+.ranklist .pt { font-size: 22px; font-weight: 700; color: #f2f3f5; text-align: right; }
+.ranklist .df { grid-column: 2 / -1; color: var(--muted); font-size: 14px; text-align: right; }
+.ranklist li.top .df { color: var(--text); }
+.wide-only { display: none; }
+@media (min-width: 601px) { .ranklist { display: none; } .wide-only { display: table; } }
+/* 選ぶボタン：入らないときはボタンごと次の行へ（文字の途中で折れない。2026-12-08 ageha） */
+.seg { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 4px; background: var(--input); border-radius: 8px; max-width: 100%; }
+.seg button { border: 0; border-radius: 6px; background: transparent; color: var(--text); min-height: 40px; padding: 4px 12px; font: inherit; font-size: 14px; white-space: nowrap; cursor: pointer; transition: background-color .12s ease; }
+.seg button:hover { background: var(--accent-soft); }
+.seg button.on { background: #f2f3f5; color: #313338; }
+.span-all { grid-column: 1 / -1; }
+.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.btn { border: 0; background: #4e5058; color: #fff; border-radius: 4px; transition: background-color .1s ease; min-height: 44px; padding: 7px 14px; font: inherit; font-size: 14px; cursor: pointer; }
+.btn.primary { background: #f2f3f5; color: #313338; }
+.btn.primary:hover { background: #ffffff; }
+.btn.ghost { background: transparent; color: var(--muted); }
+.btn.ghost:hover { background: var(--accent-soft); color: var(--text); }
+.btn:hover { background: #6d6f78; }
+.btn:active, .seg button:active { filter: brightness(.85); }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+.deck-head { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
+.deck-head input { font-weight: 600; }
+.deck-head .btn { flex: none; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; padding: 0 12px; }
+.deck.best { box-shadow: inset 4px 0 0 #f2f3f5; }
+.out { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line); font-size: 14px; color: var(--muted); }
+.out b { color: var(--text); font-size: 15px; font-variant-numeric: tabular-nums; }
+.out .pt b { color: #f2f3f5; font-size: 22px; }
+.slot select { margin-bottom: 6px; }
+.slotval { font-size: 14px; color: var(--muted); min-height: 20px; font-variant-numeric: tabular-nums; }
+.kind-note { align-self: end; font-size: 14px; color: var(--muted); padding-bottom: 12px; }
+.err { color: var(--danger); font-size: 14px; margin-top: 8px; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); font-size: 14px; }
+th { font-size: 14px; color: var(--muted); font-weight: 500; }
+td.num, th.num { text-align: right; }
+/* 1位の行は太字にせず、一段明るい面と明るい文字で（強弱は色の濃淡で。docs/PAGE_DESIGN.md） */
+tr.top td { background: var(--gold-soft); color: var(--gold); }
+tr.top td:first-child { border-radius: 6px 0 0 6px; }
+tr.top td:last-child { border-radius: 0 6px 6px 0; }
+.note { font-size: 14px; color: var(--muted); margin: 8px 0 0; }
+.banner { background: var(--card); color: var(--danger); border: 1px solid var(--line); border-left: 3px solid var(--danger); border-radius: 8px; padding: 10px 16px; margin-bottom: 12px; font-size: 14px; display: none; }
+.hidden { display: none; }
+.empty { color: var(--muted); font-size: 14px; }
+.notes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; font-size: 14px; color: var(--muted); margin-top: 8px; }
+.notes h3 { font-size: 14px; color: var(--text); margin: 0 0 4px; }
+.notes p { margin: 0 0 6px; }
+@media (max-width: 600px) { .notes { grid-template-columns: minmax(0, 1fr); gap: 16px; } }
+.foot { margin-top: 16px; padding-top: 10px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.foot a { color: #00a8fc; }
+
+.back { display: inline-block; margin: 0 0 12px; color: #00a8fc; text-decoration: none; font-size: 14px; }
+.help h2 { font-size: 16px; margin: 0 0 8px; color: #f2f3f5; }
+.help p { margin: 0 0 8px; font-size: 14px; color: var(--muted); }
+.help table { width: 100%; border-collapse: collapse; }
+.help th, .help td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); font-size: 14px; vertical-align: top; }
+.help th { color: var(--muted); font-weight: 500; }
+.help td.num, .help th.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tablewrap { overflow-x: auto; }
+</style>
+</head>
+<body>
+<main class="help">
+  <a class="back" href="./" onclick="if (history.length > 1) { history.back(); return false; }">← 編成Pt比べに戻る</a>
+  <h1>入れ方と計算の中身</h1>
+  <p class="lead">編成Pt比べの使い方と、スキルの値の決まり方です。</p>
+
+  <section class="card">
+    <h2>入れ方</h2>
+    <p>総合力は「上3桁」（36.0 ＝ 36.0万）でも、360000 のように全部入れても大丈夫です。</p>
+    <p>スキルの入れ方は4通りです。「5枚ぶん」は1枚ずつカードの種類・ユニット・スキルレベルを選べます。「先頭＋内部値」は実効値を、「先頭＋実効値」は内部値を出します（残り4枚は同じ値とみなして計算します）。「実効値だけ」は実効値をそのまま使います。</p>
+    <p>入れた内容はこのブラウザにだけ残ります。</p>
+  </section>
+
+  <section class="card">
+    <h2>カードの種類とスキルレベル</h2>
+    <p>4★のスキルのスコアアップのぶんです（ゲームのデータから）。スキルレベルで変わるのは基本の％だけで、上乗せはどのレベルでも同じです。</p>
+    <div class="tablewrap"><table>
+      <thead><tr><th>種類</th><th class="num">SLv1</th><th class="num">SLv2</th><th class="num">SLv3</th><th class="num">SLv4</th><th>上乗せ・条件</th></tr></thead>
+      <tbody>
+        <tr><td>スコアアップ（120%）</td><td class="num">100</td><td class="num">105</td><td class="num">110</td><td class="num">120</td><td></td></tr>
+        <tr><td>PERFECTでスコアアップ（130%）</td><td class="num">110</td><td class="num">115</td><td class="num">120</td><td class="num">130</td><td>PERFECT のときだけ</td></tr>
+        <tr><td>同ユニット（150%）</td><td class="num">80</td><td class="num">85</td><td class="num">90</td><td class="num">100</td><td>自分を除く同じユニットのメンバー1人につき +10%、全員一致で更に +10%</td></tr>
+        <tr><td>判定強化</td><td class="num">80</td><td class="num">85</td><td class="num">90</td><td class="num">100</td><td></td></tr>
+        <tr><td>回復</td><td class="num">80</td><td class="num">85</td><td class="num">90</td><td class="num">100</td><td></td></tr>
+        <tr><td>誕生日</td><td class="num">60</td><td class="num">65</td><td class="num">70</td><td class="num">80</td><td>PERFECT のときだけ</td></tr>
+        <tr><td>カラフェス</td><td class="num">120</td><td class="num">125</td><td class="num">130</td><td class="num">140</td><td>ライフ1000以上、または GOOD を出すまでの最大</td></tr>
+        <tr><td>ブルフェス特訓後</td><td class="num">90</td><td class="num">95</td><td class="num">100</td><td class="num">110</td><td>キャラランク2ごとに +1%（+50 まで）</td></tr>
+        <tr><td>ユニット特訓前ブルフェス</td><td class="num">60</td><td class="num">65</td><td class="num">70</td><td class="num">80</td><td>編成からランダムに選んだほかの1人のスキル × 0.5</td></tr>
+        <tr><td>バチャシン特訓前ブルフェス</td><td class="num">70</td><td class="num">75</td><td class="num">80</td><td class="num">90</td><td>自分と違うユニット1種類につき +30%（2種類まで）</td></tr>
+      </tbody>
+    </table></div>
+    <p style="margin-top:10px">カラフェス・130%・誕生日は、条件を満たしたときの最大の値で計算します。</p>
+  </section>
+
+  <section class="card">
+    <h2>ユニットの数え方</h2>
+    <p>同ユニット（150%）とバチャシン特訓前ブルフェスは、「5枚ぶん」で選んだユニットから数えます。</p>
+    <p>ユニバチャ（例：バチャシン（Leo/need））は、付いているユニットのメンバーとして数えます。無所属のバチャシンは、バチャシン特訓前ブルフェスから見ると自分と同じユニットです。</p>
+  </section>
+
+  <section class="card">
+    <h2>ユニット特訓前ブルフェスの幅</h2>
+    <p>ほかの4枚のだれを引くかで変わるので、いちばん低い〜高いの幅で出します。順位は平均の値で比べます。</p>
+    <p>ユニット特訓前ブルフェスが2枚以上あって引き合うときは、相手がユニット特訓前でないカードのいちばん高い値を引いたときの値を使います。</p>
+  </section>
+
+  <section class="card">
+    <h2>計算の中身</h2>
+    <p>実効値 ＝ 先頭のスキル ＋ 残り4枚の合計 × 0.2（内部値の最高は 800、実効値の最高は 288）。</p>
+    <p>マルチの Pt は目安です（全員 PERFECT から、巻き込み率を見込んで少し下げた値。AN の /計算 と同じ）。</p>
+    <p>ひとりでライブは全部 PERFECT のときの値（出せる最高）です。スキルは5枚それぞれ1回ずつ発動し、最後にもう一度先頭が発動します。</p>
+    <p>曲は独りんぼエンヴィー EXPERT です。</p>
+  </section>
+  <p class="note foot">このページの中身（GitHub）：<a href="https://github.com/ageha-aren/pt-compare" target="_blank" rel="noopener">github.com/ageha-aren/pt-compare</a></p>
+</main>
+</body>
+</html>

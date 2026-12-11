@@ -99,12 +99,9 @@ tr.top td:last-child { border-radius: 0 6px 6px 0; }
 .banner { background: var(--card); color: var(--danger); border: 1px solid var(--line); border-left: 3px solid var(--danger); border-radius: 8px; padding: 10px 16px; margin-bottom: 12px; font-size: 14px; display: none; }
 .hidden { display: none; }
 .empty { color: var(--muted); font-size: 14px; }
-.notes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; font-size: 14px; color: var(--muted); margin-top: 8px; }
-.notes h3 { font-size: 14px; color: var(--text); margin: 0 0 4px; }
-.notes p { margin: 0 0 6px; }
-@media (max-width: 600px) { .notes { grid-template-columns: minmax(0, 1fr); gap: 16px; } }
 .foot { margin-top: 16px; padding-top: 10px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .foot a { color: #00a8fc; }
+.helplink { color: #00a8fc; text-decoration: none; display: inline-block; min-height: 44px; padding: 10px 0; }
 </style>
 </head>
 <body>
@@ -163,21 +160,7 @@ tr.top td:last-child { border-radius: 0 6px 6px 0; }
     <button class="btn primary" id="add">＋ 編成を足す</button>
   </div>
 
-  <div class="notes">
-    <div>
-      <h3>入れ方</h3>
-      <p>総合力は「上3桁」（36.0 ＝ 36.0万）でも、360000 のように全部入れても大丈夫です。</p>
-      <p>「先頭＋内部値」は実効値を、「先頭＋実効値」は内部値を出します（残り4枚は同じ値とみなして計算します）。</p>
-      <p>「5枚ぶん」は1枚ずつカードの種類・ユニット・スキルレベルを選べます。同ユニット（150%）とバチャシン特訓前ブルフェスは、選んだユニットから数えます（ユニバチャは付いているユニットのメンバーとして数えます）。ユニット特訓前ブルフェスは、ほかの4枚のだれを引くかで変わるので、いちばん低い〜高いで出します（順位は平均で比べます）。カラフェス・130%・誕生日は、条件を満たしたときの最大の値です。</p>
-      <p>入れた内容はこのブラウザにだけ残ります。</p>
-    </div>
-    <div>
-      <h3>計算の中身</h3>
-      <p>実効値 ＝ 先頭のスキル ＋ 残り4枚の合計 × 0.2（内部値の最高は 800、実効値の最高は 288）。</p>
-      <p>マルチの Pt は目安です（全員 PERFECT から、巻き込み率を見込んで少し下げた値。AN の /計算 と同じ）。</p>
-      <p>ひとりでライブは全部 PERFECT のときの値（出せる最高）です。スキルは5枚それぞれ1回ずつ発動し、最後にもう一度先頭が発動します。</p>
-    </div>
-  </div>
+  <p class="note"><a class="helplink" href="pt-compare-help.html">入れ方と計算の中身（カードの種類とスキルレベルの表）→</a></p>
   <p class="note foot">このページの中身（GitHub）：<a href="https://github.com/ageha-aren/pt-compare" target="_blank" rel="noopener">github.com/ageha-aren/pt-compare</a></p>
 </main>
 
